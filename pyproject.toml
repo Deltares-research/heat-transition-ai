@@ -13,6 +13,11 @@ dependencies = [
     "markdown>=3.11.3",
     "mcp>=2.0.0",
     "openpyxl>=3.1.5",
+    # Agent tracing: pydantic-ai emits OpenTelemetry spans (model calls, tool
+    # calls, token counts) and src/logs/instrumentation.py routes them into the
+    # blob log. Installed transitively today via pydantic-ai's logfire extra;
+    # declared here so the feature does not quietly switch off if that changes.
+    "opentelemetry-sdk>=1.45.0",
     "pandas>=3.0.5",
     "psycopg2>=2.9.12",
     "pydantic>=2.13.4",

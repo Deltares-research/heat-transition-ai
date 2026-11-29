@@ -83,6 +83,18 @@ _EXPORTS_BY_MODULE: dict[str, tuple[str, ...]] = {
     "src.llm": (
         "BUILDER_REGISTRY",
     ),
+    "src.logs": (
+        "BlobLogHandler",
+        "LogQuery",
+        "LogReader",
+        "LogsConfig",
+        "bind_request_id",
+        "current_request_id",
+        "get_logger",
+        "instrument_agents",
+        "setup_logging",
+        "shutdown_logging",
+    ),
     "src.responder": (
         "ask",
         "ask_batch",
@@ -185,6 +197,18 @@ if TYPE_CHECKING:
         run_gemeente_ingest,
     )
     from src.llm import BUILDER_REGISTRY
+    from src.logs import (
+        BlobLogHandler,
+        LogQuery,
+        LogReader,
+        LogsConfig,
+        bind_request_id,
+        current_request_id,
+        get_logger,
+        instrument_agents,
+        setup_logging,
+        shutdown_logging,
+    )
     from src.paths import require_file
     from src.responder import ask, ask_batch
     from src.text import Chunk, chunk_markdown, pdf_to_markdown, translate_markdown

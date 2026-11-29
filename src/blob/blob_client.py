@@ -57,6 +57,9 @@ MAX_SINGLE_PUT = 16 * 1024 * 1024
 MAX_CONCURRENCY = 4
 RETRY_TOTAL = 5
 
+# Azure's hard limit on a single append_block call.
+MAX_APPEND_BLOCK = 4 * 1024 * 1024
+
 _MISSING_CONFIG = f"""No storage connection string found.
 
 Create {ENV_PATH} containing:
@@ -159,6 +162,23 @@ def file_md5(path: Path, buffer: int = 1024 * 1024) -> bytes:
 def to_blob_name(path: Path, root: Path = DATA_ROOT) -> str:
     """data/corpus/pdfs/x.pdf -> corpus/pdfs/x.pdf, with forward slashes."""
     return path.resolve().relative_to(root.resolve()).as_posix()
+
+
+def _split_blocks(data: bytes, limit: int) -> Iterator[bytes]:
+    """Split on the last newline that fits, so no line is cut in half.
+
+    A line longer than the limit has no newline to break on and is emitted
+    whole — Azure rejects it, which is the honest outcome: silently splitting a
+    JSON record would corrupt the log instead.
+    """
+    while data:
+        if len(data) <= limit:
+            yield data
+            return
+        cut = data.rfind(b"\n", 0, limit + 1)
+        cut = cut + 1 if cut != -1 else limit
+        yield data[:cut]
+        data = data[cut:]
 
 
 # ──────────────────────────────────────────────────────────────
@@ -316,6 +336,36 @@ class BlobStore:
 
     def download_text(self, name: str) -> str:
         return self.download_bytes(name).decode("utf-8")
+
+    # ── append blobs, the logging format ──────────────────────
+
+    def append_text(self, name: str, text: str) -> int:
+        """Append to an append blob, creating it on first write.
+
+        Block blobs (everything above) can only be replaced whole, which makes
+        them the wrong shape for a log: two processes writing the same day's
+        file would overwrite each other, and every flush would have to re-upload
+        everything already there. Appends are atomic server-side and cost only
+        the bytes added, so concurrent writers interleave safely.
+
+        Azure caps one append at 4 MiB, so larger payloads go up in several
+        blocks, split on line boundaries to keep JSONL records intact.
+        """
+        blob = self.container.get_blob_client(name)
+        data = text.encode("utf-8")
+        if not data:
+            return 0
+
+        try:
+            blob.create_append_blob(
+                content_settings=ContentSettings(content_type="application/x-ndjson")
+            )
+        except ResourceExistsError:
+            pass
+
+        for block in _split_blocks(data, MAX_APPEND_BLOCK):
+            blob.append_block(block)
+        return len(data)
 
     # ── JSONL, the pipeline's working format ──────────────────
 

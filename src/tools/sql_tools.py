@@ -152,7 +152,6 @@ _EMBEDDING_SEARCHES: tuple[dict[str, Any], ...] = (
             "instead.\n\n"
             "Parameters:\n"
             "- query: the text to search for, as a natural-language phrase.\n"
-            "- gemeente: municipality name, e.g. 'Zwolle'. Pass '%' for all.\n"
             "- language: chunk language, 'nl' or 'en'. Pass '%' for both.\n"
             "- limit: maximum passages to return."
         ),

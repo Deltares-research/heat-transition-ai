@@ -21,6 +21,7 @@ from apps.cli import chat as chat_cmd
 from apps.cli import documents as documents_cmd
 from apps.cli import evaluate as evaluate_cmd
 from apps.cli import gemeentes as gemeentes_cmd
+from apps.cli import logs as logs_cmd
 from src.console import safe_console
 
 __all__ = ["build_parser", "main"]
@@ -37,6 +38,7 @@ def build_parser() -> argparse.ArgumentParser:
     documents_cmd.add_parser(subparsers)
     evaluate_cmd.add_parser(subparsers)
     chat_cmd.add_parser(subparsers)
+    logs_cmd.add_parser(subparsers)
 
     return parser
 
