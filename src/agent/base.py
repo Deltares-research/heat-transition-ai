@@ -22,7 +22,7 @@ __all__ = ["BaseAgent"]
 class BaseAgent:
     def __init__(self) -> None:
         self.config: dict[str, Any] = self._load_config()
-        self.build_agent()
+        self._build_agents()
 
     def _load_config(self) -> dict[str, Any]:
         config_dir = Path(inspect.getfile(type(self))).parent
@@ -31,10 +31,19 @@ class BaseAgent:
             return json.load(f)
 
     @abstractmethod
-    def build_agent(self) -> None:
+    def _build_agents(self) -> None:
         raise NotImplementedError
 
     @abstractmethod
     def respond(self, prompt: str) -> AgentResponse:
         """Take a user prompt, return the agent's response. Subclasses implement this."""
         raise NotImplementedError
+
+    @abstractmethod
+    def _tools(self) -> None:
+        raise NotImplementedError
+
+    @abstractmethod
+    def _score(self) -> None:
+        raise NotImplementedError
+

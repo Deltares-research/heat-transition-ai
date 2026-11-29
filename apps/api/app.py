@@ -14,7 +14,8 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from src.agent import AgentResponse, BaseAgent, DummyAgent
+from src.agent import AgentResponse, BaseAgent
+from src.agent import get_agent as build_agent
 
 __all__ = ["app"]
 
@@ -24,11 +25,6 @@ CORS_ORIGINS = os.environ.get(
     "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
 ).split(",")
 
-# Stubbed with DummyAgent until a real BaseAgent subclass exists. Swap the
-# body of `get_agent` for the real one — everything else below is agnostic to
-# which agent is behind it.
-AGENT_CONFIG = "example"
-
 
 class AskRequest(BaseModel):
     prompt: str = Field(..., min_length=1)
@@ -36,7 +32,10 @@ class AskRequest(BaseModel):
 
 @lru_cache(maxsize=1)
 def get_agent() -> BaseAgent:
-    return DummyAgent(AGENT_CONFIG)
+    """The agent named by the AGENT env var (.env locally, app settings in
+    Azure), built once and reused — everything below is agnostic to which
+    agent is behind it."""
+    return build_agent()
 
 
 app = FastAPI(title="heat-transition-ai agent API")

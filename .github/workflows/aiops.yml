@@ -22,6 +22,10 @@ jobs:
 
       - name: Run RAG-scoring eval
         env:
+          # No .env in CI: name the agent to evaluate explicitly. Set the
+          # repository variable AGENT to evaluate something other than dummy.
+          AGENT: ${{ vars.AGENT || 'dummy' }}
+          LANGUAGE: ${{ vars.LANGUAGE || 'nl' }}
           MODEL: ${{ secrets.MODEL }}
           JUDGE_MODEL: ${{ secrets.JUDGE_MODEL }}
           API_KEY: ${{ secrets.API_KEY }}

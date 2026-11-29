@@ -12,10 +12,28 @@ one registry::
         mcp.add_tool(tool.bind(db), name=tool.name, description=tool.description)
 """
 
-from src.tools.sql_tools import SQLTool, load_sql_tools
+from src.tools.sql_tools import (
+    EmbeddingSearchTool,
+    SQLTool,
+    load_embedding_tools,
+    load_sql_tools,
+)
 
 AGENT_TOOLS: dict[str, SQLTool] = {
     **load_sql_tools(),
 }
 
-__all__ = ["SQLTool", "load_sql_tools", "AGENT_TOOLS"]
+# Kept separate from AGENT_TOOLS because binding these needs an Embedder as
+# well as a DBClient — see EmbeddingSearchTool.bind.
+EMBEDDING_TOOLS: dict[str, EmbeddingSearchTool] = {
+    **load_embedding_tools(),
+}
+
+__all__ = [
+    "SQLTool",
+    "EmbeddingSearchTool",
+    "load_sql_tools",
+    "load_embedding_tools",
+    "AGENT_TOOLS",
+    "EMBEDDING_TOOLS",
+]

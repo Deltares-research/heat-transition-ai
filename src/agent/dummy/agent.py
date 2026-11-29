@@ -14,6 +14,9 @@ __all__ = ["DummyAgent"]
 
 
 class DummyAgent(BaseAgent):
+    def _build_agents(self) -> None:
+        """Nothing to build: the response is canned, no LLM or tools involved."""
+
     def respond(self, prompt: str) -> AgentResponse:
         return AgentResponse(
             user_prompt=prompt,

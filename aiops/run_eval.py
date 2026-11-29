@@ -2,8 +2,10 @@
 
     python -m aiops.run_eval
 
-Loads `aiops/config.json` (which agent class + agent-config to evaluate) and
-`aiops/golden_dataset.jsonl` (one question per line, plus the
+Evaluates the agent the `AGENT` env var names (read from the repo-root
+`.env`, or from the real environment in CI; `--agent NAME` overrides it) —
+the same registry lookup the API uses, so the eval and production can't drift
+apart. Loads `aiops/golden_dataset.jsonl` (one question per line, plus the
 references/tools/answer a human would expect for context — not used by
 scoring itself). Runs every question through the agent, judges each
 response's RAG quality standalone with `src.agent.scoring.score` (an LLM
@@ -15,7 +17,6 @@ CI can use this as a gate.
 from __future__ import annotations
 
 import argparse
-import importlib
 import json
 import re
 from pathlib import Path
@@ -23,14 +24,13 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from src.agent.base import BaseAgent
+from src.agent import get_agent
 from src.agent.scoring import score
 from src.paths import require_file
 
 __all__ = ["main", "run"]
 
 AIOPS_DIR = Path(__file__).parent
-DEFAULT_CONFIG = AIOPS_DIR / "config.json"
 DEFAULT_DATASET = AIOPS_DIR / "golden_dataset.jsonl"
 DEFAULT_REPORT = AIOPS_DIR / "report.json"
 
@@ -46,15 +46,6 @@ class GoldenExample(BaseModel):
     references: list[str] = Field(default_factory=list)
     tools: list[str] = Field(default_factory=list)
     answer: str
-
-
-def _load_agent(config_path: Path) -> BaseAgent:
-    """Instantiate the agent named in `config_path`'s "agent" field (a
-    dotted `module.ClassName` path) with its "agent_config" name."""
-    config = json.loads(require_file(config_path).read_text(encoding="utf-8"))
-    module_name, _, class_name = config["agent"].rpartition(".")
-    agent_cls = getattr(importlib.import_module(module_name), class_name)
-    return agent_cls(config["agent_config"])
 
 
 def _load_dataset(dataset_path: Path) -> list[GoldenExample]:
@@ -73,8 +64,12 @@ def _mean_score(scoring: str) -> float | None:
     return sum(values) / len(values) if values else None
 
 
-def run(config_path: Path, dataset_path: Path, report_path: Path) -> list[dict[str, Any]]:
-    agent = _load_agent(config_path)
+def run(
+    dataset_path: Path,
+    report_path: Path,
+    agent_name: str | None = None,
+) -> list[dict[str, Any]]:
+    agent = get_agent(agent_name)
     rows: list[dict[str, Any]] = []
 
     for example in _load_dataset(dataset_path):
@@ -94,12 +89,16 @@ def run(config_path: Path, dataset_path: Path, report_path: Path) -> list[dict[s
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run the aiops per-question RAG-scoring eval.")
-    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--dataset", type=Path, default=DEFAULT_DATASET)
     parser.add_argument("--report", type=Path, default=DEFAULT_REPORT)
+    parser.add_argument(
+        "--agent",
+        default=None,
+        help="Registered agent name to evaluate. Defaults to the AGENT env var.",
+    )
     args = parser.parse_args(argv)
 
-    rows = run(args.config, args.dataset, args.report)
+    rows = run(args.dataset, args.report, args.agent)
 
     failed = 0
     for row in rows:

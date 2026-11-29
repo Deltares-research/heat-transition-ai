@@ -101,13 +101,34 @@ ORDER BY g.name
 LIMIT 200;
 
 
+-- name: top_chunks
+-- description: The Dutch chunks closest to a query embedding, corpus-wide, with their full text. Joins only the document edge, so it is unaffected by whether chunks are linked to a municipality.
+-- use when: Fixed-pipeline retrieval — embed the question, take the top K passages, answer from them. For filtered or agent-driven search use similar_chunks instead.
+SELECT
+    c.id AS chunk_id, r.doc_id, r.title AS doc_title, c.heading_path, c.text,
+    cosine_similarity(c.embedding, $embedding::double precision[]) AS similarity
+FROM chunk_nodes c
+JOIN chunk_report_edges cre ON cre.chunk_id = c.id
+JOIN report_nodes r         ON r.doc_id = cre.doc_id
+-- Source language only: the English rendering of a passage sits close to the
+-- Dutch one in embedding space, so without this both copies crowd the top K.
+-- An English question still matches Dutch chunks (the embeddings are cross-
+-- lingual); only the answer gets written in the user's language.
+WHERE c.embedding IS NOT NULL
+  AND c.language = 'nl'
+ORDER BY similarity DESC
+LIMIT $limit;
+
+
 -- name: similar_chunks
 -- description: Semantic search over programme chunk text, ranked by cosine similarity to a query embedding (same model/dimensions as src/embedding).
 -- use when: Asked something a keyword search (search_quotes) would miss because the wording differs from the source text. Pass '%' for gemeente and language to cover everything.
 SELECT
     g.name AS gemeente, r.doc_id, r.title AS doc_title, c.heading_path,
     left(c.text, 500) AS snippet,
-    cosine_similarity(c.embedding, $embedding) AS similarity
+    -- psycopg2 adapts a Python float list to numeric[], which does not match
+    -- cosine_similarity(double precision[], double precision[]).
+    cosine_similarity(c.embedding, $embedding::double precision[]) AS similarity
 FROM chunk_nodes c
 JOIN chunk_gemeente_edges cge ON cge.chunk_id = c.id
 JOIN gemeente_nodes g         ON g.code = cge.gemeente_code
@@ -126,7 +147,9 @@ LIMIT $limit;
 SELECT
     c.heading_path,
     left(c.text, 500) AS snippet,
-    cosine_similarity(c.embedding, $embedding) AS similarity
+    -- psycopg2 adapts a Python float list to numeric[], which does not match
+    -- cosine_similarity(double precision[], double precision[]).
+    cosine_similarity(c.embedding, $embedding::double precision[]) AS similarity
 FROM chunk_nodes c
 JOIN chunk_report_edges cre ON cre.chunk_id = c.id
 WHERE cre.doc_id = $doc_id
