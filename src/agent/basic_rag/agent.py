@@ -67,7 +67,7 @@ def _context_block(chunks: list[dict[str, Any]]) -> str:
     return "\n\n".join(blocks)
 
 
-class RAGAgent(BaseAgent):
+class BasicRAGAgent(BaseAgent):
     """Fixed-pipeline RAG: embed the question, take the K nearest chunks, answer
     from them. Retrieval happens before the model is called and is not something
     it can steer — see the agentic variant for that.
@@ -121,7 +121,7 @@ class RAGAgent(BaseAgent):
 
 if __name__ == "__main__":
 
-    agent = RAGAgent()
+    agent = BasicRAGAgent()
 
     response = agent.respond(
         "Zwolle wil buurt voor buurt van het aardgas af. Welke wijken zijn als "

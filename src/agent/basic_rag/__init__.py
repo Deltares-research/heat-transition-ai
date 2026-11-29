@@ -1,5 +1,5 @@
-from src.agent.basic_rag.agent import RAGAgent
+from src.agent.basic_rag.agent import BasicRAGAgent
 
 __all__ = [
-    "RAGAgent",
+    "BasicRAGAgent",
 ]

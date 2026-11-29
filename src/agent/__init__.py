@@ -9,7 +9,8 @@ from src.agent.base import BaseAgent
 from src.agent.dummy import DummyAgent
 from src.agent.response import AgentResponse, Reference, TokenUsage, ToolCall
 from src.agent.scoring import score
-from src.agent.basic_rag import RAGAgent
+from src.agent.basic_rag import BasicRAGAgent
+from src.agent.agentic_rag import AgenticRAGAgent
 
 # Does not override variables already set in the environment, so a real env
 # var (Azure app setting, CI secret, `AGENT=... python -m ...`) wins over .env.
@@ -23,7 +24,8 @@ AGENT_ENV_VAR = "AGENT"
 # resolves on its own (BaseAgent always loads config/config.json).
 AGENT_REGISTRY: dict[str, type[BaseAgent]] = {
     "dummy": DummyAgent,
-    "basic_rag": RAGAgent,
+    "basic_rag": BasicRAGAgent,
+    "agentic_rag": AgenticRAGAgent,
 }
 
 
@@ -53,12 +55,11 @@ def get_agent(name: str | None = None) -> BaseAgent:
 __all__ = [
     "AgentResponse",
     "BaseAgent",
-    "DummyAgent",
     "Reference",
     "TokenUsage",
     "ToolCall",
     "score",
-    "RAGAgent",
+    "BasicRAGAgent",
     "AGENT_ENV_VAR",
     "AGENT_REGISTRY",
     "get_agent",
