@@ -17,7 +17,9 @@ import time
 from rich.console import Console
 from rich.traceback import install as install_rich_traceback
 
+from apps.cli import chat as chat_cmd
 from apps.cli import documents as documents_cmd
+from apps.cli import evaluate as evaluate_cmd
 from apps.cli import gemeentes as gemeentes_cmd
 from src.console import safe_console
 
@@ -33,6 +35,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     gemeentes_cmd.add_parser(subparsers)
     documents_cmd.add_parser(subparsers)
+    evaluate_cmd.add_parser(subparsers)
+    chat_cmd.add_parser(subparsers)
 
     return parser
 

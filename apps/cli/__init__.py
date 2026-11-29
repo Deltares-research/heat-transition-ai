@@ -1,11 +1,14 @@
 """Rich-based command-line interface for the heat-transition-ai pipeline.
 
-    python -m apps.cli ingest-gemeentes
-    python -m apps.cli ingest-documents --prefix corpus/ --limit 5
+    heat-cli ingest-gemeentes
+    heat-cli ingest-documents --prefix corpus/ --limit 5
+    heat-cli eval
+    heat-cli chat
 
-Each command is a thin presentation layer over the same `src/ingestion/*`
-functions the plain `pipeline/*.py` scripts call — this package only decides
-how to show the work, never what the work is.
+Each command is a thin presentation layer over the same code the plain
+entry points call — `src/ingestion/*` for the pipeline commands,
+`aiops/run_eval.py` for `eval`, `apps/api` for `chat`. This package only
+decides how to show the work, never what the work is.
 """
 
 from apps.cli.app import build_parser, main

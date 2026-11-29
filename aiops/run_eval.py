@@ -20,7 +20,7 @@ import argparse
 import json
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from pydantic import BaseModel, Field
 
@@ -28,7 +28,7 @@ from src.agent import get_agent
 from src.agent.scoring import score
 from src.paths import require_file
 
-__all__ = ["main", "run"]
+__all__ = ["main", "run", "load_dataset", "mean_score", "MIN_SCORE"]
 
 AIOPS_DIR = Path(__file__).parent
 DEFAULT_DATASET = AIOPS_DIR / "golden_dataset.jsonl"
@@ -48,7 +48,7 @@ class GoldenExample(BaseModel):
     answer: str
 
 
-def _load_dataset(dataset_path: Path) -> list[GoldenExample]:
+def load_dataset(dataset_path: Path) -> list[GoldenExample]:
     examples = []
     with open(require_file(dataset_path), encoding="utf-8") as f:
         for line in f:
@@ -58,7 +58,7 @@ def _load_dataset(dataset_path: Path) -> list[GoldenExample]:
     return examples
 
 
-def _mean_score(scoring: str) -> float | None:
+def mean_score(scoring: str) -> float | None:
     """Pull the `name=0.NN` metrics out of a `score()` summary line."""
     values = [float(v) for v in re.findall(r"=([01](?:\.\d+)?)\b", scoring)]
     return sum(values) / len(values) if values else None
@@ -68,12 +68,24 @@ def run(
     dataset_path: Path,
     report_path: Path,
     agent_name: str | None = None,
+    on_progress: Callable[[str, str], None] | None = None,
 ) -> list[dict[str, Any]]:
+    """Ask every golden question, judge each answer, write the report.
+
+    `on_progress(question, stage)` is called with stage "asking", "scoring"
+    and "done" per question, so a CLI can draw a progress bar over a run that
+    takes one agent call plus one judge call per row.
+    """
     agent = get_agent(agent_name)
     rows: list[dict[str, Any]] = []
 
-    for example in _load_dataset(dataset_path):
+    for example in load_dataset(dataset_path):
+        if on_progress:
+            on_progress(example.question, "asking")
         response = agent.respond(example.question)
+
+        if on_progress:
+            on_progress(example.question, "scoring")
         response.scoring = score(response)
         rows.append(
             {
@@ -82,6 +94,8 @@ def run(
                 "scoring": response.scoring,
             }
         )
+        if on_progress:
+            on_progress(example.question, "done")
 
     report_path.write_text(json.dumps(rows, indent=2), encoding="utf-8")
     return rows
@@ -102,7 +116,7 @@ def main(argv: list[str] | None = None) -> int:
 
     failed = 0
     for row in rows:
-        mean = _mean_score(row["scoring"])
+        mean = mean_score(row["scoring"])
         flag = "OK" if mean is not None and mean >= MIN_SCORE else "LOW"
         print(f"[{flag}] {row['question']} -> {row['scoring']}")
         if flag == "LOW":
