@@ -39,9 +39,10 @@ ORDER BY g.province, g.name;
 -- use when: You need a question_id and do not know it. Always call this (or list_questions) before guessing an id.
 SELECT id, section, type, allowed, en, nl
 FROM question
-WHERE id ILIKE '%' || $term || '%'
-   OR en ILIKE '%' || $term || '%'
-   OR nl ILIKE '%' || $term || '%'
+-- '%%' not '%': psycopg2 reads a lone % as a placeholder and rejects the query.
+WHERE id ILIKE '%%' || $term || '%%'
+   OR en ILIKE '%%' || $term || '%%'
+   OR nl ILIKE '%%' || $term || '%%'
 ORDER BY ord;
 
 
@@ -91,12 +92,15 @@ SELECT
     g.name AS gemeente, r.doc_id, r.title AS doc_title, c.heading_path,
     left(c.text, 500) AS snippet
 FROM chunk_nodes c
-JOIN chunk_gemeente_edges cge ON cge.chunk_id = c.id
-JOIN gemeente_nodes g         ON g.code = cge.gemeente_code
-JOIN chunk_report_edges cre   ON cre.chunk_id = c.id
-JOIN report_nodes r           ON r.doc_id = cre.doc_id
-WHERE c.text ILIKE '%' || $term || '%'
-  AND g.name ILIKE $gemeente
+JOIN chunk_report_edges cre        ON cre.chunk_id = c.id
+JOIN report_nodes r                ON r.doc_id = cre.doc_id
+-- LEFT, as in similar_chunks: national and advisory reports belong to no
+-- municipality, and an inner join would hide them from every search.
+LEFT JOIN chunk_gemeente_edges cge ON cge.chunk_id = c.id
+LEFT JOIN gemeente_nodes g         ON g.code = cge.gemeente_code
+-- '%%' not '%': psycopg2 reads a lone % as a placeholder and rejects the query.
+WHERE c.text ILIKE '%%' || $term || '%%'
+  AND coalesce(g.name, '') ILIKE $gemeente
 ORDER BY g.name
 LIMIT 200;
 
@@ -124,18 +128,25 @@ LIMIT $limit;
 -- description: Semantic search over programme chunk text, ranked by cosine similarity to a query embedding (same model/dimensions as src/embedding).
 -- use when: Asked something a keyword search (search_quotes) would miss because the wording differs from the source text. Pass '%' for gemeente and language to cover everything.
 SELECT
-    g.name AS gemeente, r.doc_id, r.title AS doc_title, c.heading_path,
+    g.name AS gemeente, r.doc_id, r.title AS doc_title, c.id AS chunk_id,
+    c.heading_path,
     left(c.text, 500) AS snippet,
     -- psycopg2 adapts a Python float list to numeric[], which does not match
     -- cosine_similarity(double precision[], double precision[]).
     cosine_similarity(c.embedding, $embedding::double precision[]) AS similarity
 FROM chunk_nodes c
-JOIN chunk_gemeente_edges cge ON cge.chunk_id = c.id
-JOIN gemeente_nodes g         ON g.code = cge.gemeente_code
-JOIN chunk_report_edges cre   ON cre.chunk_id = c.id
-JOIN report_nodes r           ON r.doc_id = cre.doc_id
+JOIN chunk_report_edges cre        ON cre.chunk_id = c.id
+JOIN report_nodes r                ON r.doc_id = cre.doc_id
+-- LEFT, not INNER: a chunk always belongs to a document but only sometimes to
+-- a municipality. National and advisory reports have no gemeente at all, and
+-- an inner join would hide them from every search.
+LEFT JOIN chunk_gemeente_edges cge ON cge.chunk_id = c.id
+LEFT JOIN gemeente_nodes g         ON g.code = cge.gemeente_code
 WHERE c.embedding IS NOT NULL
-  AND g.name ILIKE $gemeente
+  -- coalesce so an unlinked chunk still matches the '%' wildcard: NULL ILIKE
+  -- '%' is NULL rather than true, which would drop exactly the rows the LEFT
+  -- JOIN above is there to keep. A real name still excludes them, as intended.
+  AND coalesce(g.name, '') ILIKE $gemeente
   AND c.language ILIKE $language
 ORDER BY similarity DESC
 LIMIT $limit;

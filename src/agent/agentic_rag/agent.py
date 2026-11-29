@@ -7,6 +7,7 @@ from dotenv import load_dotenv
 from pydantic_ai import Agent
 from pydantic_ai.messages import ToolCallPart, ToolReturnPart
 from pydantic_ai.run import AgentRunResult
+from pydantic_ai.tools import RunContext, Tool, ToolDefinition
 
 from src.agent.base import BaseAgent
 from src.agent.response import AgentResponse, Reference, TokenUsage, ToolCall
@@ -64,6 +65,60 @@ def _language_instructions() -> str:
     )
 
 
+def _search_budget(max_calls: int) -> Callable:
+    """A ``prepare`` hook offering the search tool at most ``max_calls`` times.
+
+    ``Agent`` is a ReAct loop: left alone it keeps searching, refining its own
+    query, until it decides it has enough — six rounds on a broad question.
+    Returning None drops the tool from the schema for the remaining steps, so
+    the model answers from what it already retrieved.
+
+    Withdrawing the tool rather than capping with ``UsageLimits`` is what keeps
+    this graceful: ``tool_calls_limit`` raises UsageLimitExceeded and loses the
+    whole run, while a tool no longer on offer just ends the loop. Either way
+    retrieval stays optional, so a greeting still costs zero searches.
+
+    ``max_calls <= 0`` leaves the loop uncapped.
+    """
+
+    async def prepare(ctx: RunContext, tool_def: ToolDefinition) -> ToolDefinition | None:
+        if max_calls <= 0:
+            return tool_def
+        used = sum(
+            1
+            for message in ctx.messages
+            for part in getattr(message, "parts", [])
+            if isinstance(part, ToolCallPart) and part.tool_name == tool_def.name
+        )
+        return None if used >= max_calls else tool_def
+
+    return prepare
+
+
+def _search_instructions(max_calls: int) -> str:
+    """The search-budget section appended to the responder's instructions.
+
+    The budget is enforced by ``_search_budget`` whatever the model does, but
+    saying it out loud changes behaviour: told it has one search, the model
+    writes a broader query than it would as an opening move.
+    """
+    if max_calls <= 0:
+        return ""
+    if max_calls == 1:
+        return (
+            "\n\nSearch budget:\n"
+            "- You get ONE search for this question. There is no second "
+            "attempt, so make the query broad enough to cover what is asked "
+            "rather than probing one narrow aspect of it."
+        )
+    return (
+        "\n\nSearch budget:\n"
+        f"- You get at most {max_calls} searches for this question. Spend the "
+        "first on a broad query, and use the rest only to fill gaps the "
+        "earlier results left open."
+    )
+
+
 def _context_block(chunks: list[dict[str, Any]]) -> str:
     if not chunks:
         return "(no passages were retrieved for this question)"
@@ -90,7 +145,11 @@ class AgenticRAGAgent(BaseAgent):
         responder = self.config["responder"]
         self.responder = Agent(
             model=BUILDER_REGISTRY[responder["provider"]](responder["model"]),
-            instructions=responder["system_instructions"] + _language_instructions(),
+            instructions=(
+                responder["system_instructions"]
+                + _search_instructions(responder["max_tool_calls"])
+                + _language_instructions()
+            ),
             tools=self._tools(),
         )
 
@@ -109,14 +168,30 @@ class AgenticRAGAgent(BaseAgent):
         tool = EMBEDDING_TOOLS["semantic_search"]
         tool = dataclasses.replace(
             tool,
-            params=[param for param in tool.params if param != "limit"],
+            params=[
+                param for param in tool.params
+                if param not in ("limit", "gemeente")
+            ],
             defaults={
                 **tool.defaults,
                 "limit": self.config["responder"]["K"],
                 "language": "nl",
+                # TEMPORARY: chunk_gemeente_edges is empty, so no chunk is
+                # linked to a municipality and any real gemeente value matches
+                # nothing. Leaving it in the schema just invites the model to
+                # filter itself down to zero rows whenever a question names a
+                # municipality. Restore it once ingestion links chunks.
+                "gemeente": "%",
             },
         )
-        return [tool.bind(self.db, self.embedder)]
+        return [
+            Tool(
+                tool.bind(self.db, self.embedder),
+                name=tool.name,
+                description=tool.description,
+                prepare=_search_budget(self.config["responder"]["max_tool_calls"]),
+            )
+        ]
 
     def _tool_returns(self, result: AgentRunResult) -> Iterator[ToolReturnPart]:
         """Every tool result in the run, in the order the model got them."""
@@ -162,6 +237,8 @@ class AgenticRAGAgent(BaseAgent):
 
         # No pre-retrieval: the prompt goes to the model as the user wrote it,
         # and the model reaches for the search tool if it needs passages.
+        # The search budget is enforced by the tool's `prepare` hook, so the
+        # loop ends by the tool going away rather than by an exception.
         response = self.responder.run_sync(prompt)
 
         return AgentResponse(

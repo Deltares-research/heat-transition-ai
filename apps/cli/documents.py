@@ -3,11 +3,16 @@
 Same logic as `pipeline/02_ingest_documents.py`, rendered with Rich instead
 of plain text: a progress bar tracking fetch/translate/chunk/embed/write per
 document, then a table of the row-count change per table.
+
+Processes the whole container by default. `--prefix` narrows to a subtree;
+`--document` targets named documents outright, which is the quicker way in
+when you want one report rather than a sweep.
 """
 
 from __future__ import annotations
 
 import argparse
+from pathlib import PurePath
 
 from rich.console import Console
 from rich.progress import (
@@ -45,6 +50,17 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument("--prefix", default="", help="only blobs under this prefix")
+    parser.add_argument(
+        "--document",
+        nargs="+",
+        default=None,
+        metavar="PATH",
+        help=(
+            "ingest only these documents, by blob path. A local path is "
+            "accepted too and matched on its filename, so the copy under "
+            "data/corpus can be named directly. Repeatable."
+        ),
+    )
     parser.add_argument("--container", default=None, help="override secrets/corpus.env")
     parser.add_argument(
         "--force",
@@ -70,6 +86,32 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     parser.set_defaults(handler=run)
 
 
+def _select(blobs: list[str], wanted: list[str]) -> tuple[list[str], list[str]]:
+    """Pick the named documents out of ``blobs``, preserving container order.
+
+    A name matches either the full blob path or just its filename, so a local
+    path like ``data/corpus/municipality-plan-zwolle.pdf`` selects the blob of
+    the same name. Returns the matches and anything that matched nothing.
+    """
+    by_name: dict[str, list[str]] = {}
+    for blob in blobs:
+        by_name.setdefault(blob, []).append(blob)
+        by_name.setdefault(PurePath(blob).name, []).append(blob)
+
+    selected: list[str] = []
+    unmatched: list[str] = []
+    for name in wanted:
+        matches = by_name.get(name) or by_name.get(PurePath(name).name)
+        if matches:
+            selected.extend(matches)
+        else:
+            unmatched.append(name)
+
+    seen = set()
+    ordered = [b for b in blobs if b in set(selected) and not (b in seen or seen.add(b))]
+    return ordered, unmatched
+
+
 def _render_plan(console: Console, plan: DocumentPlan, force: bool, translate: bool) -> None:
     console.print(f"\n[bold]found[/bold]       {len(plan.blobs)} documents")
     console.print(f"[bold]in db[/bold]       {plan.in_db}")
@@ -92,6 +134,15 @@ def run(args: argparse.Namespace, console: Console) -> int:
             f"{args.prefix or '(container root)'}[/red]"
         )
         return 1
+
+    if args.document:
+        blobs, unmatched = _select(blobs, args.document)
+        if unmatched:
+            console.print("\n[red]No such document in the container:[/red]")
+            for name in unmatched:
+                console.print(f"  {name}")
+            return 1
+        console.print(f"[bold]targeting[/bold]  {len(blobs)} named documents")
 
     clashes = find_id_clashes(blobs)
     if clashes:
