@@ -51,3 +51,18 @@ class AgentResponse(BaseModel):
     # `src.agent.scoring.score()`, which judges this response's RAG quality
     # (faithfulness, answer/context relevancy) standalone, per question.
     scoring: str | None = None
+
+    # Which conversation this answer belongs to. Set by the API, not by the
+    # agent: the agent is handed history and never learns whose it is.
+    session_id: str | None = None
+
+    # The provider-native messages this run produced (pydantic-ai
+    # `ModelMessage`s), for `src.context` to append to the stored thread.
+    # Carried out of the agent rather than reconstructed, so tool calls and
+    # their results replay losslessly on the next turn.
+    #
+    # `Any` keeps this schema free of the LLM library, and `exclude=True`
+    # keeps the payload out of the HTTP response — it is plumbing between the
+    # agent and the context manager, and it contains every retrieved passage
+    # verbatim, which is not something to ship to a browser each turn.
+    messages: Any = Field(default=None, exclude=True, repr=False)

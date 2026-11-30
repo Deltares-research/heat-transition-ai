@@ -7,6 +7,8 @@ before a real agent exists.
 
 from __future__ import annotations
 
+from typing import Any
+
 from src.agent.base import BaseAgent
 from src.agent.response import AgentResponse, Reference, TokenUsage, ToolCall
 
@@ -17,7 +19,13 @@ class DummyAgent(BaseAgent):
     def _build_agents(self) -> None:
         """Nothing to build: the response is canned, no LLM or tools involved."""
 
-    def respond(self, prompt: str) -> AgentResponse:
+    def respond(self, prompt: str, history: list[Any] | None = None) -> AgentResponse:
+        """`history` is accepted and ignored — the answer is canned either way.
+
+        Leaving `messages` unset means the API records nothing, so a dummy
+        session stays permanently empty. That is the honest behaviour: there
+        is no model here whose view of the conversation could be replayed.
+        """
         return AgentResponse(
             user_prompt=prompt,
             agent_response="The capital of the Netherlands is Amsterdam.",

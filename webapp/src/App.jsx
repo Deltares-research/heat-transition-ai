@@ -88,10 +88,37 @@ export default function App() {
   const [busy, setBusy] = useState(false)
   const chatRef = useRef(null)
 
+  // The conversation the API is keeping for us. Null until the first answer
+  // comes back with one; sent on every turn after that, which is what makes
+  // follow-up questions land in the same thread. Held in a ref rather than
+  // state because nothing renders from it and a mid-flight re-render must not
+  // lose it.
+  const sessionRef = useRef(null)
+
   const scrollToBottom = () => {
     requestAnimationFrame(() => {
       chatRef.current?.scrollTo({ top: chatRef.current.scrollHeight })
     })
+  }
+
+  // Drop both halves of the conversation: ours and the server's. Told to
+  // forget, the server must actually forget — leaving the thread alive and
+  // only clearing the screen would keep answering follow-ups from history
+  // the user believes is gone.
+  const newChat = async () => {
+    if (busy) return
+    const sessionId = sessionRef.current
+    sessionRef.current = null
+    setMessages([])
+    setInput('')
+    if (sessionId) {
+      try {
+        await fetch(`/sessions/${sessionId}`, { method: 'DELETE' })
+      } catch {
+        // The session expires on its own, and this one is already unreachable
+        // from here — not worth interrupting the user over.
+      }
+    }
   }
 
   const send = async () => {
@@ -111,7 +138,7 @@ export default function App() {
       const res = await fetch('/ask', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt }),
+        body: JSON.stringify({ prompt, session_id: sessionRef.current }),
       })
       const data = await res.json().catch(() => null)
 
@@ -122,6 +149,10 @@ export default function App() {
           { role: 'error', text: detail },
         ])
       } else {
+        // The server mints the id on the first turn and echoes it back after
+        // that; it also hands back a new one if ours had expired, so always
+        // take what the response says rather than keeping the old value.
+        sessionRef.current = data.session_id ?? sessionRef.current
         setMessages((prev) => [
           ...prev.slice(0, -1),
           {
@@ -155,6 +186,14 @@ export default function App() {
     <div className="app">
       <header className="app-header">
         <h1>Heat Transition AI</h1>
+        <button
+          type="button"
+          className="new-chat"
+          onClick={newChat}
+          disabled={busy || messages.length === 0}
+        >
+          New chat
+        </button>
         <div className="logos">
           {LOGOS.map((logo) => (
             <img src={logo.src} alt={logo.alt} key={logo.src} />

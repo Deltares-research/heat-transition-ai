@@ -1,12 +1,14 @@
 from __future__ import annotations
+import dataclasses
 import os
 from pathlib import Path
 from typing import Any
 from dotenv import load_dotenv
 from pydantic_ai import Agent
+from pydantic_ai.messages import UserPromptPart
 
 from src.agent.base import BaseAgent
-from src.agent.response import AgentResponse, Reference, TokenUsage
+from src.agent.response import AgentResponse, Reference
 from src.llm import BUILDER_REGISTRY
 from src.db import DBClient
 from src.embedding import Embedder
@@ -57,6 +59,23 @@ def _language_instructions() -> str:
     )
 
 
+def _conversation_instructions() -> str:
+    """The follow-up section appended to the responder's instructions.
+
+    Phrased conditionally because this agent also answers standalone questions
+    in the eval harness, where there are no earlier turns at all.
+    """
+    return (
+        "\n\nFollow-up questions:\n"
+        "- Earlier turns of this conversation may precede the question. Read "
+        "the question in light of them: resolve what 'that', 'there' and 'the "
+        "second one' refer to before answering.\n"
+        "- The passages above were retrieved for the current question only. "
+        "Earlier turns show what was asked and answered, not the passages "
+        "behind those answers."
+    )
+
+
 def _context_block(chunks: list[dict[str, Any]]) -> str:
     if not chunks:
         return "(no passages were retrieved for this question)"
@@ -65,6 +84,38 @@ def _context_block(chunks: list[dict[str, Any]]) -> str:
         heading = f" - {chunk['heading_path']}" if chunk.get("heading_path") else ""
         blocks.append(f"[{chunk['doc_id']}] {chunk['doc_title']}{heading}\n{chunk['text']}")
     return "\n\n".join(blocks)
+
+
+def _question_only(messages: list[Any], prompt: str) -> list[Any]:
+    """``messages`` with the retrieved passages cut back out of the user prompt.
+
+    This agent pastes K passages into the prompt itself, so stored verbatim a
+    conversation would carry every turn's passages forever. Retrieval reruns
+    from scratch on every turn anyway, so what the history owes the next turn
+    is the question that was asked and the answer that was given, not the
+    passages behind it. The model still saw them when it answered; only the
+    record shrinks.
+    """
+    rewritten: list[Any] = []
+    done = False
+    for message in messages:
+        parts = getattr(message, "parts", None)
+        if done or not parts or not any(isinstance(p, UserPromptPart) for p in parts):
+            rewritten.append(message)
+            continue
+        rewritten.append(
+            dataclasses.replace(
+                message,
+                parts=[
+                    dataclasses.replace(part, content=prompt)
+                    if isinstance(part, UserPromptPart)
+                    else part
+                    for part in parts
+                ],
+            )
+        )
+        done = True
+    return rewritten
 
 
 class BasicRAGAgent(BaseAgent):
@@ -80,7 +131,11 @@ class BasicRAGAgent(BaseAgent):
         responder = self.config["responder"]
         self.responder = Agent(
             model=BUILDER_REGISTRY[responder["provider"]](responder["model"]),
-            instructions=responder["system_instructions"] + _language_instructions(),
+            instructions=(
+                responder["system_instructions"]
+                + _conversation_instructions()
+                + _language_instructions()
+            ),
         )
 
     def _retrieve(self, prompt: str) -> list[dict[str, Any]]:
@@ -92,15 +147,24 @@ class BasicRAGAgent(BaseAgent):
             limit=self.config["responder"]["K"],
         )
 
-    def respond(self, prompt: str) -> AgentResponse:
+    def respond(self, prompt: str, history: list[Any] | None = None) -> AgentResponse:
+        """Overridden because this agent retrieves before the model runs.
 
+        Retrieval sees the question alone, not the conversation: a follow-up
+        phrased as "and the second one?" will retrieve poorly here. That is
+        this agent's nature — fixed pipeline, no model in the loop before the
+        search — and the agentic variant is where to go if it matters.
+        """
         chunks = self._retrieve(prompt)
 
-        response = self.responder.run_sync(f"<context>\n{_context_block(chunks)}\n</context>\n\n{prompt}")
+        result = self.responder.run_sync(
+            f"<context>\n{_context_block(chunks)}\n</context>\n\n{prompt}",
+            message_history=history or None,
+        )
 
-        return AgentResponse(
-            user_prompt=prompt,
-            agent_response=response.output,
+        return self._response(
+            prompt,
+            result,
             references=[
                 Reference(
                     doc_id=chunk["doc_id"],
@@ -110,12 +174,7 @@ class BasicRAGAgent(BaseAgent):
                 )
                 for chunk in chunks
             ],
-            token_usage=[
-                TokenUsage(
-                    tokens_in=response.usage.input_tokens,
-                    tokens_out=response.usage.output_tokens,
-                ),
-            ],
+            messages=_question_only(result.new_messages(), prompt),
         )
 
 

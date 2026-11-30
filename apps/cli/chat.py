@@ -45,7 +45,8 @@ QUIT_WORDS = {"exit", "quit", ":q", "q"}
 HELP = """\
 [bold]commands[/bold]
   [cyan]/refs[/cyan]    show or hide the full source quotes
-  [cyan]/clear[/cyan]   clear the screen
+  [cyan]/new[/cyan]     forget the conversation and start a fresh one
+  [cyan]/clear[/cyan]   clear the screen (the conversation is kept)
   [cyan]/help[/cyan]    this list
   [cyan]exit[/cyan]     quit (Ctrl-C and Ctrl-D work too)"""
 
@@ -273,10 +274,20 @@ def _render_error(console: Console, message: str) -> None:
 # Chat loop
 # ──────────────────────────────────────────────────────────────
 
-def _ask(url: str, prompt: str) -> tuple[dict[str, Any] | None, str | None]:
-    """The agent's response payload, or a message explaining why there isn't one."""
+def _ask(
+    url: str, prompt: str, session_id: str | None
+) -> tuple[dict[str, Any] | None, str | None]:
+    """The agent's response payload, or a message explaining why there isn't one.
+
+    `session_id` is None on the first question; the API mints one and returns
+    it on the payload, which the loop quotes back on every turn after.
+    """
     try:
-        response = requests.post(f"{url}/ask", json={"prompt": prompt}, timeout=ASK_TIMEOUT)
+        response = requests.post(
+            f"{url}/ask",
+            json={"prompt": prompt, "session_id": session_id},
+            timeout=ASK_TIMEOUT,
+        )
     except requests.Timeout:
         return None, f"The agent did not answer within {ASK_TIMEOUT}s."
     except requests.RequestException as exc:
@@ -292,9 +303,20 @@ def _ask(url: str, prompt: str) -> tuple[dict[str, Any] | None, str | None]:
     return response.json(), None
 
 
+def _forget(url: str, session_id: str | None) -> None:
+    """Tell the API to drop the conversation. Best effort: it expires anyway."""
+    if not session_id:
+        return
+    try:
+        requests.delete(f"{url}/sessions/{session_id}", timeout=10)
+    except requests.RequestException:
+        pass
+
+
 def _chat_loop(console: Console, url: str, args: argparse.Namespace,
                glyph: dict[str, str]) -> None:
     quotes = args.quotes
+    session_id: str | None = None
 
     while True:
         console.print()
@@ -316,6 +338,11 @@ def _chat_loop(console: Console, url: str, args: argparse.Namespace,
         if prompt == "/clear":
             console.clear()
             continue
+        if prompt == "/new":
+            _forget(url, session_id)
+            session_id = None
+            console.print("  [dim]conversation forgotten — starting fresh[/dim]")
+            continue
         if prompt == "/refs":
             quotes = not quotes
             console.print(f"  [dim]full quotes {'on' if quotes else 'off'}[/dim]")
@@ -325,7 +352,7 @@ def _chat_loop(console: Console, url: str, args: argparse.Namespace,
         started = time.perf_counter()
         try:
             with console.status("[dim]thinking[/dim]", spinner="dots"):
-                payload, error = _ask(url, prompt)
+                payload, error = _ask(url, prompt, session_id)
         except KeyboardInterrupt:
             console.print("  [yellow]cancelled[/yellow]")
             continue
@@ -334,6 +361,11 @@ def _chat_loop(console: Console, url: str, args: argparse.Namespace,
         if error or payload is None:
             _render_error(console, error or "No response.")
             continue
+
+        # Always take the id off the response: the API hands back a new one
+        # if ours had expired, and holding the stale value would start every
+        # subsequent turn from scratch without ever saying so.
+        session_id = payload.get("session_id") or session_id
 
         _render_reasoning(console, payload.get("reasoning_steps") or [], glyph)
         _render_tools(console, payload.get("tool_calls") or [])

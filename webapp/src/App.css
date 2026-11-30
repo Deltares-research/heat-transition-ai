@@ -181,6 +181,31 @@
   background: var(--green-700);
 }
 
+/* Sits next to the title rather than in the composer: it ends a conversation,
+   which is a different kind of act from sending a message. `margin-right:
+   auto` keeps the logos pinned right as the header's space-between intends. */
+.new-chat {
+  margin-right: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 5px 12px;
+  background: #fff;
+  color: var(--text-dim);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.new-chat:not(:disabled):hover {
+  border-color: var(--green-600);
+  color: var(--green-700);
+}
+
+.new-chat:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .logos {
   display: flex;
   align-items: center;
